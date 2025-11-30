@@ -1,9 +1,12 @@
 package controller
 
 import (
-	"github.com/BaiMeow/NetworkMonitor/service"
-	"github.com/gin-gonic/gin"
 	"strconv"
+	"time"
+
+	"github.com/BaiMeow/NetworkMonitor/service/graph"
+	"github.com/BaiMeow/NetworkMonitor/utils"
+	"github.com/gin-gonic/gin"
 )
 
 func OSPF(c *gin.Context) {
@@ -16,28 +19,47 @@ func OSPF(c *gin.Context) {
 		})
 		return
 	}
-	gh := service.GetOSPF(uint32(parseUint))
+	gh, t := graph.GetOSPF(uint32(parseUint))
 	c.JSON(200, Resp{
 		Code: 0,
 		Msg:  "ok",
-		Data: gh,
+		Data: gin.H{
+			"updated_at": ZeroTimeAsNull(t),
+			"graph":      gh,
+		},
 	})
 }
 
 func BGP(c *gin.Context) {
-	gh := service.GetBGP()
+	name := c.Param("name")
+	gh, t := graph.GetBGP(name)
+	if gh == nil {
+		c.JSON(404, RespErrBGPGraphNotFound)
+		return
+	}
 	c.JSON(200, Resp{
 		Code: 0,
 		Msg:  "ok",
-		Data: gh,
+		Data: gin.H{
+			"as":         gh.AS,
+			"link":       gh.Link,
+			"updated_at": ZeroTimeAsNull(t),
+		},
 	})
 }
 
 func List(c *gin.Context) {
-	ls := service.ListAvailable()
+	ls := graph.ListAvailable()
 	c.JSON(200, Resp{
 		Code: 0,
 		Msg:  "ok",
 		Data: ls,
 	})
+}
+
+func ZeroTimeAsNull(t time.Time) *time.Time {
+	if t == utils.Zero[time.Time]() {
+		return nil
+	}
+	return &t
 }

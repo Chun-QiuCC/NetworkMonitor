@@ -8,30 +8,59 @@ on:
 
 env:
   DEPLOY_NAME: 'network-monitor'
-  IMAGE_REPO: 'baimeow/network_monitor'
-  IMAGE_BASE: 'registry.cn-shanghai.aliyuncs.com'
+  IMAGE_REPO: 'baimeow/network-monitor'
+  IMAGE_BASE: 'ghcr.io'
 
 jobs:
   build:
     if: github.repository == 'BaiMeow/NetworkMonitor'
     runs-on: ubuntu-latest
-     
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache-dependency-path: 'frontend/package.json'
+          cache: 'pnpm'
+
+      - name: Install dependencies and build
+        run: |
+          cd frontend
+          pnpm install
+          pnpm run build
 
       - name: Gen tag
         id: gen-tag
         run: echo "tag=$(date +%s)" >> $GITHUB_OUTPUT
-      
+
+      - name: Setup Golang
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'backend/go.mod'
+          cache-dependency-path: 'backend/go.sum'
+
+      - name: Build
+        run: |
+          cd backend
+          go build -o main
+
       - name: Build the Docker image
         run: |
-          docker build . --tag ${{ env.IMAGE_BASE }}/${{ env.IMAGE_REPO }}:${{ steps.gen-tag.outputs.tag }}
+          docker build . -f Dockerfile.actions --tag ${{ env.IMAGE_BASE }}/${{ env.IMAGE_REPO }}:${{ steps.gen-tag.outputs.tag }}
 
       - name: Push the Docker image
         timeout-minutes: 3
         run: |
-          docker login --username ${{ secrets.DOCKER_USERNAME }} --password ${{ secrets.DOCKER_PASSWORD }} ${{ env.IMAGE_BASE }}
+          # docker login --username ${{ secrets.DOCKER_USERNAME }} --password ${{ secrets.DOCKER_PASSWORD }} ${{ env.IMAGE_BASE }}
+          docker login --username BaiMeow --password ${{ secrets.GITHUB_TOKEN }} ${{ env.IMAGE_BASE }}
           docker push ${{ env.IMAGE_BASE }}/${{ env.IMAGE_REPO }}:${{ steps.gen-tag.outputs.tag }}
         
       - name: Checkout ArgoCD

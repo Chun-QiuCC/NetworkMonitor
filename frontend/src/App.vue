@@ -1,118 +1,145 @@
 <script setup lang="ts">
-import BGP from "./components/BGP.vue"
-import OSPF from "./components/OSPF.vue"
-import { getList } from "./api/list";
-import { ASData, loadASData } from "./api/meta";
-import { provide, ref, reactive } from "vue"
-import { ASDataKey } from "./inject/key"
+import { getList } from './api/list'
+import { ref, watch, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { useASMeta } from './state/meta'
+import TimeStamp from './components/TimeStamp.vue'
 
-const asn = ref(0);
-const graph_type = ref('');
-const menu_rotate = ref('rotate-closed-margin');
-const loading = ref(true);
-const dataReady = ref(false);
-const loaded = () => { loading.value = false }
-const menu_scale = ref('');
+const router = useRouter()
+const menu_rotate = ref('rotate-closed-margin')
+const menu_clp = ref('menu-clp')
+const dataReady = ref(false)
+const menu_scale = ref('')
+
 const click_fold = () => {
   if (menu_rotate.value == 'rotate-open') {
-    menu_rotate.value = 'rotate-close rotate-closed-margin';
+    menu_rotate.value = 'rotate-close rotate-closed-margin'
     menu_scale.value = 'menu-fold'
+    menu_clp.value = 'menu-clp'
   } else {
-    menu_rotate.value = 'rotate-open';
-    menu_scale.value = 'menu-expend';
+    menu_rotate.value = 'rotate-open'
+    menu_scale.value = 'menu-expend'
+    menu_clp.value = ''
   }
 }
 
-const asdata = ref({} as ASData);
-provide(ASDataKey, asdata);
+const ASMeta = useASMeta()
 
 class bgp {
-  enable() {
-    graph_type.value = "bgp"
+  name: string
+  constructor(name: string) {
+    this.name = name
   }
   display() {
-    return "BGP FULL GRAPH"
+    return this.name
+  }
+  path() {
+    return `/bgp/${this.name}`
   }
 }
 
 class ospf {
-  asn: number;
-  name!: string;
+  asn: number
   constructor(asn: number) {
-    this.asn = asn;
-  }
-  async init() {
-    this.name = asdata.value.metadata[this.asn].display;
-  }
-  enable() {
-    graph_type.value = "ospf"
-    asn.value = this.asn
+    this.asn = asn
   }
   display() {
-    return this.name ? `${this.name} Network` : `AS ${this.asn}`
+    const display = ASMeta.value?.metadata?.[this.asn + '']?.display
+    return display ? `${display} Network` : `AS ${this.asn}`
+  }
+  path() {
+    return `/ospf/${this.asn}`
   }
 }
 
 interface graph {
-  enable(): void
   display(): string
+  path(): string
 }
 
-const graph_list = reactive([] as Array<graph>)
+const graph_list = ref([] as Array<graph>)
 
-const handle_select = (idx: string) => {
-  loading.value = true;
-  graph_list[+idx].enable()
-}
+async function load_list() {
+  const list = await getList()
 
-loadASData().then((data) => {
-  if (!data) {
-    alert("no metadata");
-    return;
+  if (list.length === 0) {
+    alert('no data')
+    return
   }
-  asdata.value = data;
-}).then(() => {
-  getList().then((list) => {
-    list.forEach(async (graph) => {
-      switch (graph.type) {
-        case "bgp":
-          graph_list.push(new bgp())
-          break
-        case "ospf":
-          const gr = new ospf(graph.asn);
-          gr.init()
-          graph_list.push(gr)
-          break
+
+  const local_list = [] as Array<graph>
+  list.forEach((graph) => {
+    switch (graph.type) {
+      case 'bgp':
+        local_list.push(new bgp(graph.name))
+        break
+      case 'ospf': {
+        local_list.push(new ospf(graph.asn))
+        break
       }
-    })
-    if (graph_list.length !== 0) {
-      graph_list[0]?.enable()
-    } else {
-      alert("no data");
     }
-    dataReady.value = true;
   })
+
+  local_list.sort((a, b) => {
+    if (a instanceof ospf && b instanceof bgp) return 1
+    if (a instanceof bgp && b instanceof ospf) return -1
+    return a.display().localeCompare(b.display())
+  })
+
+  graph_list.value = local_list
+  if (router.currentRoute.value.path === '/') {
+    router.push(local_list[0].path())
+  }
+  dataReady.value = true
+}
+
+watch(
+  () => ASMeta.value,
+  () =>
+    (graph_list.value = [...graph_list.value].sort((a, b) => {
+      if (a instanceof ospf && b instanceof bgp) return 1
+      if (a instanceof bgp && b instanceof ospf) return -1
+      return a.display().localeCompare(b.display())
+    })),
+)
+
+load_list()
+const refresh = setInterval(() => load_list(), 60 * 1000)
+onUnmounted(() => {
+  clearInterval(refresh)
 })
 </script>
 <template>
   <div class="aside">
-    <div class="menu" >
-      <el-button type="primary" circle class="menu-button transition-06s" :class="menu_rotate" @click="click_fold">
+    <div class="menu" :class="menu_clp">
+      <el-button
+        type="primary"
+        class="menu-button transition-06s"
+        :class="menu_rotate"
+        @click="click_fold"
+      >
         <i-ep-arrow-right-bold />
       </el-button>
-      <el-menu :collapse-transition=false class="menu-list transition-06s" :class="menu_scale" default-active="0"
-        @select="handle_select">
-        <el-menu-item class="menu-item" v-for="(graph, index) in graph_list" :index="index.toString()" >
+      <el-menu
+        :collapse-transition="false"
+        class="menu-list transition-06s"
+        :class="menu_scale"
+        router
+      >
+        <el-menu-item
+          class="menu-item"
+          v-for="graph in graph_list"
+          :key="graph.path()"
+          :index="graph.path()"
+        >
           <span>{{ graph.display() }}</span>
         </el-menu-item>
       </el-menu>
     </div>
   </div>
-  <template v-if="dataReady">
-      <OSPF v-if="graph_type === 'ospf' && asn != null && dataReady" :asn="asn" :loaded="loaded" />
-      <BGP v-else-if="graph_type === 'bgp' && dataReady" :loaded="loaded" />
-  </template>
-
+  <Graph />
+  <router-view v-if="dataReady" />
+  <TimeStamp></TimeStamp>
 </template>
 
 <style scoped>
@@ -130,6 +157,13 @@ loadASData().then((data) => {
   z-index: 10;
   max-height: 80vh;
   flex-direction: column;
+  border-style: solid;
+  border-width: 1px;
+  transition: border-width 0.6s;
+}
+
+.menu-clp {
+  border-width: 0px;
 }
 
 @keyframes rotation-open {
@@ -160,8 +194,8 @@ loadASData().then((data) => {
   animation: rotation-close 0.5s forwards;
 }
 
-.rotate-closed-margin{
-  margin: 0px !important
+.rotate-closed-margin {
+  margin: 0px !important;
 }
 
 .menu-item {
@@ -169,9 +203,7 @@ loadASData().then((data) => {
 }
 
 .menu {
-  background-color: rgba(255, 255, 255, 0.5);
   backdrop-filter: blur(3px);
-  box-shadow: 1.5px 1.5px 1.5px 1.5px rgba(53, 62, 51, 0.3);
   border-radius: 20px;
 }
 
@@ -185,16 +217,21 @@ loadASData().then((data) => {
 }
 
 .transition-06s {
-  transition: all,0.6s;
+  transition: all, 0.6s;
   transition-timing-function: ease-in-out;
 }
 
-.menu-list::-webkit-scrollbar{
+.menu-list::-webkit-scrollbar {
   display: none;
 }
 
 .menu-button {
   margin-top: 1vh;
+  margin-bottom: 1vh;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-width: 0;
 }
 
 .menu-expend {
@@ -202,4 +239,20 @@ loadASData().then((data) => {
   max-width: 12em;
 }
 
+.loading {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 2rem;
+  font-weight: bold;
+  color: #2242a3;
+}
+
+.graph {
+  height: 100dvh;
+  width: 100vw;
+  top: 0;
+  left: 0;
+  position: absolute;
+}
 </style>

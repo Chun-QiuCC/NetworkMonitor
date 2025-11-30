@@ -1,10 +1,10 @@
-const ApiHost = 'https://monitor.dn11.baimeow.cn'
-const MetadataHost = 'https://metadata.dn11.baimeow.cn'
+const ApiHost = ''
+const MetadataHost = ''
 
 export { ApiHost, MetadataHost }
 
 export interface Resp<T> {
-    code: number
-    msg: string
-    data: T
+  code: number
+  msg: string
+  data: T
 }

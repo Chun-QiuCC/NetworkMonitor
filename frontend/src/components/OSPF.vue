@@ -1,284 +1,405 @@
+<!-- eslint-disable @typescript-eslint/no-explicit-any -->
 <script lang="ts" setup>
-import "echarts";
-import {inject, reactive, ref, watchEffect} from "vue";
+import { watch, computed, ref } from 'vue'
 
-import VChart from "vue-echarts";
-import {getOSPF} from "../api/ospf";
-import {ASDataKey} from "../inject/key";
-import {ASData} from "../api/meta";
+import { use } from 'echarts/core'
+import { CanvasRenderer } from 'echarts/renderers'
+import { GraphChart } from 'echarts/charts'
+import { ECElementEvent, ElementEvent } from 'echarts'
+import { TooltipComponent, TitleComponent } from 'echarts/components'
 
-import {ECElementEvent} from "echarts";
+import { getOSPF, Router } from '../api/ospf'
+import { ElementOf, useDark } from '@vueuse/core'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
+import { useGraph, useGraphEvent } from '@/state/graph'
 
-const props = defineProps<{
-  asn: number;
-  loaded: () => void;
-}>();
+import { dispatchEchartAction } from '@/state/graph'
+import { useASMeta } from '@/state/meta'
+import { fontColor } from '@/state/font'
+import { setUpdatedTime } from '@/state/updated_time'
+
+const route = useRoute()
+use([CanvasRenderer, GraphChart, TooltipComponent, TitleComponent])
+const isDark = useDark()
+const uptimeRouterId = ref('')
+
+const { option, selectList, loading } = useGraph()
+
+let firstLoading = true
+
+loading.value = true
 
 interface Edge {
-  source: string;
-  target: string;
-  value: number;
-  cost: number;
-  lineStyle?: any;
-  symbol?: string[];
+  source: string
+  target: string
+  value: number
+  cost: number
+  lineStyle?: any
+  symbol?: string[]
 }
 
 interface Node {
-  name: string;
-  value: string;
-  meta?: any;
-  peer_num?: number;
-  symbolSize?: number;
-  area: string[];
+  name: string
+  value: string
+  meta?: any
+  peer_num?: number
+  subnet?: string[]
+  symbolSize?: number
+  area: string[]
 }
 
 interface Params<T> {
-  dataType: string;
-  data: T;
+  dataType: string
+  data: T
 }
 
-const loading = ref(true);
+const ASMeta = useASMeta()
 
-const asdata = inject(ASDataKey)?.value as ASData;
+const asn = computed<string>(() => route.params.asn as string)
 
-const option: any = reactive({
-  title: {
-    text: '',
-    subtext: '',
+import { updatedData } from '@/state/event'
+watch(updatedData, (data) => {
+  if (data?.type === 'ospf' && data.key === asn.value + '') loadData()
+})
+
+option.title = {
+  text: computed(() =>
+    ASMeta.value?.metadata?.[asn.value]?.display
+      ? `${ASMeta.value.metadata[asn.value].display} Network`
+      : `AS ${asn.value}`,
+  ),
+  textStyle: {
+    color: fontColor,
   },
-  tooltip: {
-    trigger: "item",
-    triggerOn: "mousemove",
-    confine: true,
-    enterable: true,
-    formatter: (params: Params<any>) => {
-      if (params.dataType === "edge") {
-        params = params as Params<Edge>;
-        return `Link: ${params.data.source} ↔ ${params.data.target} <br/> Cost: <div class="cost">${params.data.cost}</div>`;
-      } else {
-        params = params as Params<Node>;
-        let output = `Router ID: ${params.data.value}`;
-        if ("meta" in params.data) {
-          output += "<br/>";
-          for (let key in params.data.meta) {
-            output += `${key}: ${params.data.meta[key]} <br/>`;
-          }
-          output += `Area: ${params.data.area.join(", ")}`;
-          output += ` <br/> Peer Count: <div class="peer_count"> ${params.data.peer_num} </div>`;
-        }
-        return output;
-      }
-    },
+  subtext: computed(
+    () => `Nodes: ${nodes.value?.length || 0}  Peers: ${peers.value || 0}`,
+  ),
+}
+option.tooltip = {
+  trigger: 'item',
+  triggerOn: 'mousemove',
+  backgroundColor: computed(() => (isDark.value ? '#333' : 'white')),
+  textStyle: {
+    color: computed(() => (isDark.value ? 'white' : 'black')),
   },
-  symbolSize: 50,
-  animationDurationUpdate: 1500,
-  animationEasingUpdate: "quinticInOut" as any,
-  series: [
-    {
-      type: "graph",
-      layout: "force",
-      circular: {
-        rotateLabel: true,
-      },
-      force: {
-        initLayout: "circular",
-        repulsion: 120,
-        gravity: 0.02,
-        edgeLength: [40, 300],
-        friction: 1,
-        layoutAnimation: false
-      },
-      roam: true,
-      label: {
-        show: true,
-        position: "right",
-        formatter: (params: any) => {
-          if (params.data.meta && params.data.meta.name) {
-            return params.data.meta.name;
-          }
-          return params.data.value;
-        },
-      },
-      draggable: true,
-      edgeLabel: {
-        show: true,
-        formatter: (params: any) => params.data.cost
-      },
-      data: [],
-      links: [],
-      emphasis: {
-        focus: 'adjacency',
-        lineStyle: {
-          width: 10
+  confine: true,
+  enterable: true,
+  formatter: (params: Params<any>) => {
+    if (params.dataType === 'edge') {
+      params = params as Params<Edge>
+      return `Link: ${params.data.source} ↔ ${params.data.target} <br/> Cost: <div class="cost">${params.data.cost}</div>`
+    } else {
+      const node = params as Params<Node>
+      let output = `Router ID: ${node.data.name}`
+      output += `<br/>Area: ${params.data.area.join(', ')}`
+      if (Object.keys(node.data.meta).length !== 0) {
+        output += '<br/>'
+        for (let key in node.data.meta) {
+          output += `${key}: ${node.data.meta[key]}`
         }
       }
-    },
-  ],
-  lineStyle: {
-    opacity: 0.9,
-    width: 2,
-  },
-});
-
-watchEffect(async () => {
-  loading.value = true
-  getOSPF(props.asn).then(async areas => {
-    const nodes = areas.reduce((nodes, cur) => {
-      if ((cur.router) && cur.router.length !== 0) {
-        cur.router.forEach((router) => {
-          let index = nodes.findIndex((r) => r.name == router.router_id);
-          if (index !== -1) {
-            nodes[index].area.push(cur.area_id);
-            return;
-          }
-          nodes.push({
-            name: router.router_id,
-            value: router.router_id,
-            meta: router.metadata ? router.metadata : {},
-            area: [cur.area_id],
-          });
-        });
+      if (node.data.subnet?.length) {
+        output += '<br/>Subnet:'
+        node.data.subnet.forEach((net) => {
+          output += `<br/>${net}`
+        })
       }
-      return nodes;
-    }, [] as Node[]);
-
-    const all_links = areas.flatMap(
-        area => area.links
-    );
-
-    const all_routers = areas.reduce(
-        (routers, cur) => {
-          if (cur.router === undefined || cur.router.length === 0) {
-            return routers;
-          }
-          cur.router.forEach((r) => {
-            if (routers.findIndex((router) => router.router_id === r.router_id) === -1) {
-              routers.push(r);
-            }
-          })
-          return routers
-        },
-        [] as (typeof areas)[number]['router']
-    );
-
-    // calculate node peers and size
-    let {min, max} = all_links.reduce(
-        ({min, max}, cur) => {
-          return {
-            min: Math.min(min, cur.cost),
-            max: Math.max(max, cur.cost),
-          };
-        },
-        {min: all_links[0].cost, max: all_links[0].cost}
-    );
-
-    nodes.forEach((node) => {
-      let markedPeer = new Set<string>();
-      node.peer_num = all_links.filter((lk) => {
-        if (lk.src === node.name && !markedPeer.has(lk.dst)) {
-          markedPeer.add(lk.dst);
-          return true;
-        }
-        return false;
-      }).length;
-      node.symbolSize = Math.pow(node.peer_num, 1 / 2) * 7;
-    });
-
-    let edges: Edge[] = [];
-    // prepare edges fro render
-    all_routers.forEach((a) => {
-      all_routers.forEach((b) => {
-        if (a.router_id >= b.router_id) return;
-
-        let links = all_links.filter((lk) => {
-          return (lk.src === a.router_id && lk.dst === b.router_id) || (lk.src === b.router_id && lk.dst === a.router_id);
-        });
-
-        let lines: typeof all_links = [];
-        let arrows: typeof all_links = [];
-        while (links.length !== 0) {
-          let cur = links.pop() as NonNullable<(typeof links)[number]>;
-          let pair_idx = links.findIndex((lk) =>
-              lk.src === cur.dst && lk.dst === cur.src && lk.cost === cur.cost
-          );
-          if (pair_idx !== -1) {
-            links.splice(pair_idx, 1)[0];
-            lines.push(cur);
-          } else {
-            arrows.push(cur);
-          }
-        }
-
-        let curveness = 0.07;
-        if (lines.length % 2 === 1) {
-          const line = lines.pop() as NonNullable<(typeof lines)[number]>;
-          edges.push({
-            source: line.src,
-            target: line.dst,
-            value: 100 / line.cost,
-            cost: line.cost
-          })
-        }
-        let next_curveness = false
-        while (lines.length !== 0) {
-          const l1 = lines.pop() as NonNullable<(typeof lines)[number]>;
-          edges.push({
-            source: l1.src,
-            target: l1.dst,
-            value: 100 / l1.cost,
-            cost: l1.cost,
-            lineStyle: {
-              curveness: next_curveness ? -curveness : curveness
-            }
-          });
-          if (next_curveness) {
-            curveness += 0.07;
-            next_curveness = false;
-          } else
-            next_curveness = true;
-        }
-
-        let pre_source = arrows[arrows.length - 1]?.src;
-        while (arrows.length !== 0) {
-          const arrow = arrows.pop() as NonNullable<(typeof lines)[number]>;
-          edges.push({
-            source: arrow.src,
-            target: arrow.dst,
-            value: 100 / arrow.cost,
-            cost: arrow.cost,
-            lineStyle: {
-              curveness: pre_source === arrow.src && next_curveness ? -curveness : curveness
-            },
-            symbol: ['', 'arrow']
-          })
-          if (next_curveness) {
-            curveness += 0.07;
-            next_curveness = false;
-          } else
-            next_curveness = true;
-        }
-      });
-    });
-
-    option.series[0].force.edgeLength = [(150 * min) / max, 150];
-    option.series[0].force.repulsion = [(100 * max) / min, 100];
-    option.series[0].data = nodes;
-    option.series[0].links = edges;
-    option.title.text = `${asdata.metadata[props.asn].display} Network`;
-    let markedPeer = new Set<string>();
-    for (const link of all_links) {
-      if (!markedPeer.has(link.src+link.dst)) {
-        markedPeer.add(link.src+link.dst);markedPeer.add(link.dst+link.src);
-      }
+      output += ` <br/> Peer Count: <div class="peer_count"> ${params.data.peer_num} </div>`
+      return output
     }
-    option.title.subtext = `Nodes: ${nodes.length}  Peers: ${markedPeer.size / 2}`;
-    loading.value = false;
+  },
+}
+option.symbolSize = 50
+option.animationDurationUpdate = 1500
+option.animationEasingUpdate = 'quinticInOut'
+option.series = [
+  {
+    type: 'graph',
+    layout: 'force',
+    circular: {
+      rotateLabel: true,
+    },
+    force: {
+      initLayout: 'circular',
+      repulsion: 120,
+      gravity: 0.02,
+      edgeLength: [40, 300],
+      friction: 1,
+      layoutAnimation: false,
+    },
+    roam: true,
+    label: {
+      show: true,
+      position: 'right',
+      color: 'inherit',
+      fontWeight: 1000,
+      fontFamily: 'Microsoft YaHei',
+      formatter: (params: any) => {
+        if (params.data.meta && params.data.meta.name) {
+          return params.data.meta.name
+        }
+        return params.data.name
+      },
+    },
+    draggable: true,
+    edgeLabel: {
+      show: true,
+      formatter: (params: any) => params.data.cost,
+      padding: 0,
+      color: fontColor,
+    },
+    data: [],
+    links: [],
+    emphasis: {
+      focus: 'adjacency',
+      lineStyle: {
+        width: 10,
+      },
+    },
+  },
+]
+option.lineStyle = {
+  opacity: 0.9,
+  width: 2,
+}
+
+// load data
+const ospfData = ref<Awaited<ReturnType<typeof getOSPF>>>()
+async function loadData() {
+  ospfData.value = await getOSPF(parseInt(asn.value))
+}
+
+// auto refresh
+let autoRefreshInterval: ReturnType<typeof setTimeout>
+watch(
+  [asn],
+  () => {
+    uptimeRouterId.value = ''
+    if (autoRefreshInterval) clearInterval(autoRefreshInterval)
+    firstLoading = true
+    loadData()
+    autoRefreshInterval = setInterval(() => {
+      loadData()
+    }, 60 * 1000)
+  },
+  {
+    immediate: true,
+  },
+)
+onBeforeRouteLeave(() => {
+  if (autoRefreshInterval) clearInterval(autoRefreshInterval)
+})
+
+const all_links = computed(() =>
+  ospfData.value?.graph
+    .flatMap((area) => area.links)
+    .filter((link) => link !== undefined),
+)
+
+const all_routers = computed(() =>
+  ospfData.value?.graph.reduce<Array<Router>>(
+    (routers, cur) => {
+      cur.router.forEach((r) => {
+        if (
+          routers.findIndex((router) => router.router_id === r.router_id) === -1
+        )
+          routers.push(r)
+      })
+      return routers
+    },
+    [] as ElementOf<typeof ospfData.value>['router'],
+  ),
+)
+
+const nodes = computed(() =>
+  ospfData.value?.graph.reduce((nodes, cur) => {
+    cur.router.forEach((router) => {
+      let index = nodes.findIndex((r) => r.name == router.router_id)
+      if (index !== -1) {
+        nodes[index].area.push(cur.area_id)
+        return
+      }
+      let markedPeer = new Set<string>()
+      const peer_num =
+        all_links.value?.filter((lk) => {
+          if (lk.src === router.router_id && !markedPeer.has(lk.dst)) {
+            markedPeer.add(lk.dst)
+            return true
+          }
+          return false
+        }).length || 0
+      nodes.push({
+        name: router.router_id,
+        value: '' + peer_num,
+        meta: router.metadata ? router.metadata : {},
+        subnet: router.subnet,
+        area: [cur.area_id],
+        peer_num: peer_num,
+        symbolSize: Math.pow(peer_num + 3, 1 / 2) * 7,
+      })
+    })
+    return nodes
+  }, [] as Node[]),
+)
+
+const edges = computed(() =>
+  all_routers.value
+    ?.flatMap((value, index, array) => {
+      return array.slice(index + 1).map((r) => [value, r])
+    })
+    .flatMap(([a, b]) => {
+      let edges: Edge[] = []
+
+      // all links between two nodes
+      let links =
+        all_links.value?.filter((lk) => {
+          return (
+            (lk.src === a.router_id && lk.dst === b.router_id) ||
+            (lk.src === b.router_id && lk.dst === a.router_id)
+          )
+        }) || []
+
+      let lines: NonNullable<typeof all_links.value> = []
+      let arrows: typeof all_links.value = []
+
+      // convert to line or arrow
+      while (links.length !== 0) {
+        let cur = links.pop() as NonNullable<ElementOf<typeof links>>
+        let pair_idx = links.findIndex(
+          (lk) =>
+            lk.src === cur.dst && lk.dst === cur.src && lk.cost === cur.cost,
+        )
+        if (pair_idx !== -1) {
+          links.splice(pair_idx, 1)
+          lines.push(cur)
+        } else {
+          arrows.push(cur)
+        }
+      }
+
+      lines = lines.map((line) =>
+        line.src < line.dst
+          ? line
+          : {
+              src: line.dst,
+              dst: line.src,
+              cost: line.cost,
+            },
+      )
+
+      // middle line
+      if (lines.length % 2 === 1) {
+        const line = lines.pop() as NonNullable<(typeof lines)[number]>
+        edges.push({
+          source: line.src,
+          target: line.dst,
+          value: 100 / line.cost,
+          cost: line.cost,
+        })
+      }
+
+      let curveness = 0.07
+      let next_curveness = false
+      while (lines.length !== 0) {
+        const l1 = lines.pop() as NonNullable<(typeof lines)[number]>
+        edges.push({
+          source: l1.src,
+          target: l1.dst,
+          value: 100 / l1.cost,
+          cost: l1.cost,
+          lineStyle: {
+            curveness: next_curveness ? -curveness : curveness,
+          },
+        })
+        if (next_curveness) {
+          curveness += 0.07
+          next_curveness = false
+        } else next_curveness = true
+      }
+
+      let pre_source = arrows[arrows.length - 1]?.src
+      while (arrows.length !== 0) {
+        const arrow = arrows.pop() as NonNullable<(typeof lines)[number]>
+        edges.push({
+          source: arrow.src,
+          target: arrow.dst,
+          value: 100 / arrow.cost,
+          cost: arrow.cost,
+          lineStyle: {
+            curveness:
+              pre_source === arrow.src && next_curveness
+                ? -curveness
+                : curveness,
+          },
+          symbol: ['', 'arrow'],
+        })
+        if (next_curveness) {
+          curveness += 0.07
+          next_curveness = false
+        } else next_curveness = true
+      }
+      return edges
+    }),
+)
+
+const peers = computed(() => {
+  let markedPeer = new Set<string>()
+  for (const link of all_links.value || []) {
+    if (!markedPeer.has(link.src + link.dst)) {
+      markedPeer.add(link.src + link.dst)
+      markedPeer.add(link.dst + link.src)
+    }
+  }
+  return markedPeer.size / 2
+})
+
+const renderData = async () => {
+  if (!nodes.value || !edges.value) return
+  option.series[0].force.edgeLength = [30, 150]
+  option.series[0].force.repulsion = 200
+  option.series[0].data = nodes
+  option.series[0].links = edges
+  if (ospfData.value) setUpdatedTime(ospfData.value?.updated_at)
+}
+
+watch([nodes], () => {
+  if (!nodes.value) return
+  selectList.value = nodes.value.map((n) => {
+    return {
+      label: n.name,
+      value: n.name,
+      onselected: () => {
+        dispatchEchartAction({
+          type: 'highlight',
+          seriesIndex: 0,
+          name: n.name,
+        })
+      },
+    }
   })
 })
 
-let timer: NodeJS.Timeout | null = null
+let timer: ReturnType<typeof setTimeout> | null = null
+watch(ospfData, async () => {
+  if (!firstLoading) {
+    option.series[0].force.layoutAnimation = true
+  }
+  await renderData()
+  loading.value = false
+  if (!firstLoading) {
+    if (timer) {
+      clearTimeout(timer)
+    }
+    timer = setTimeout(() => {
+      option.series[0].force.layoutAnimation = false
+    }, 3000)
+  }
+  firstLoading = false
+})
 
-const handle_mouse_down = (_: ECElementEvent) => {
+const { handleClick, handleZrClick, handleMouseUp, handleMouseDown } =
+  useGraphEvent()
+handleMouseDown.value = () => {
   if (timer) {
     clearTimeout(timer)
   }
@@ -286,35 +407,67 @@ const handle_mouse_down = (_: ECElementEvent) => {
   option.series[0].force.layoutAnimation = true
 }
 
-const handle_mouse_up = (_: ECElementEvent) => {
+handleMouseUp.value = () => {
   timer = setTimeout(() => {
     option.series[0].force.layoutAnimation = false
-  }, 6000);
+  }, 6000)
 }
 
+onBeforeRouteLeave(() => {
+  if (timer) {
+    clearTimeout(timer)
+  }
+})
+
+handleClick.value = (e: ECElementEvent) => {
+  if (e.dataType === 'node') {
+    const data = e.data as Node
+    uptimeRouterId.value = data.name
+  }
+}
+
+handleZrClick.value = (e: ElementEvent) => {
+  if (e.target === undefined) {
+    uptimeRouterId.value = ''
+  }
+}
 </script>
 
 <template>
-  <div v-if="loading" class="graph loading">
-    Loading...
-  </div>
-  <v-chart :option="option" class="graph" autoresize @mousedown="handle_mouse_down" @mouseup="handle_mouse_up"/>
+  <Transition name="fade" appear>
+    <OSPFUptime
+      class="uptime"
+      v-if="uptimeRouterId"
+      :routerId="uptimeRouterId"
+      :asn="asn"
+    />
+  </Transition>
 </template>
 <style scoped>
-.graph {
-  width: 100vw;
-  height: 100%;
+.uptime {
+  position: absolute;
   top: 0;
   left: 0;
-  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 80vw;
+  height: 80vh;
+  margin: auto;
 }
 
-.loading {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  font-size: 2rem;
-  font-weight: bold;
-  color: #2242a3;
+.fade-enter-active {
+  transition: all 0.2s ease-in;
+}
+.fade-leave-active {
+  transition: all 0.16s ease-out;
+}
+
+.fade-enter-from {
+  opacity: 0;
+}
+
+.fade-enter,
+.fade-leave-to {
+  opacity: 0;
 }
 </style>

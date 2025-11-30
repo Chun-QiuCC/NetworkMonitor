@@ -5,10 +5,15 @@ import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import vue from '@vitejs/plugin-vue'
 import IconsResolver from 'unplugin-icons/resolver'
 import Icons from 'unplugin-icons/vite'
-
+import path from 'path'
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  resolve: {
+    alias: {
+      '@': path.resolve(__dirname, './src'),
+    },
+  },
   plugins: [
     vue(),
     AutoImport({
@@ -24,7 +29,7 @@ export default defineConfig({
         IconsResolver({
           enabledCollections: ['ep'],
         }),
-        ElementPlusResolver()
+        ElementPlusResolver(),
       ],
     }),
     Icons({
@@ -35,12 +40,16 @@ export default defineConfig({
     outDir: '../backend/static',
     emptyOutDir: true,
   },
-  server:{
+  server: {
     proxy: {
-        '/api': {
-          target: 'http://monitor.dn11.baimeow.cn',
-          changeOrigin: true
-        }
-    }
-  }
+      '/api': {
+        target: 'http://127.0.0.1:8787',
+        changeOrigin: true,
+      },
+      '/monitor-metadata.json': {
+        target: 'https://monitor.dn11.baimeow.cn',
+        changeOrigin: true,
+      },
+    },
+  },
 })

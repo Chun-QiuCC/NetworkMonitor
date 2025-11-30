@@ -1,32 +1,61 @@
 html body {
-    margin: 0;
-    overflow: hidden;
+  margin: 0;
+  overflow: hidden;
 }
 
 .cost {
-    font-size: 16px;
-    color: #138385;
-    margin: 0;
-    padding: 0;
-    text-align: center;
+  font-size: 16px;
+  color: #80cbc4;
+  margin: 0;
+  padding: 0;
+  text-align: center;
 }
 
 .peer_count {
-    font-size: 20px;
-    color: #de3a0b;
-    margin: 0;
-    padding: 1rem;
-    text-align: center;
+  font-size: 20px;
+  color: #ff8a65;
+  margin: 0;
+  padding: 1rem;
+  text-align: center;
 }
 
-.overannounced-net{
-    color: #de3a0b;
+.overannounced-net {
+  color: #ff8a65;
 }
-    
-.unannounced-net{
-    color: #b0b0b0;
+
+.unannounced-net {
+  color: #b0bec5;
 }
-    
-.unassigned-net{
-    color: #138385;
+
+.unassigned-net {
+  color: #80cbc4;
+}
+
+.app {
+  height: 100vh;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 2147483646;
+}
+
+[class="dark"]::view-transition-old(root) {
+  z-index: 2147483646;
+}
+[class="dark"]::view-transition-new(root) {
+  z-index: 1;
+}
+
+.graph-selecter .el-select__wrapper {
+  background-color: transparent;
 }
